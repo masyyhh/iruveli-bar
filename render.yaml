@@ -1,0 +1,38 @@
+# Free demo: SQLite contents are lost on restart, redeploy, or spin-down.
+services:
+  - type: web
+    name: iruveli-bar-demo
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/config
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_LOOPBACK_PROXY
+        value: "false"
+      - key: DB_PATH
+        value: /tmp/staffbar.sqlite
+      - key: SEED_DEMO
+        value: "false"
+      - key: CURRENCY
+        value: USD
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_NAME
+        value: Administrator
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: TELEGRAM_MODE
+        value: live
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_STAFF_CHATS
+        sync: false
+      - key: TELEGRAM_CHEF_CHAT
+        sync: false

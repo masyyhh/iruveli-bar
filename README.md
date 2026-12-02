@@ -64,6 +64,12 @@ Generate the QR using your existing QR website and point it to the final HTTPS b
 
 ## Production
 
+For a disposable free Render demo, follow the [Render setup guide](deploy/RENDER.md)
+or deploy the root `render.yaml` as a Blueprint. SQLite data is temporary on Render's free tier.
+
+For a DigitalOcean Droplet, follow the [deployment guide](deploy/README.md).
+It includes a systemd service, Nginx configuration, HTTPS setup, and SQLite backup instructions.
+
 ```sh
 npm run build
 NODE_ENV=production ADMIN_PASSWORD='replace-with-a-strong-unique-password' HOST=0.0.0.0 npm start
