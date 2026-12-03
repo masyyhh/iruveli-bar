@@ -16,6 +16,14 @@ export function createStore(filename, demo=false) {
  if(!employeeColumns.has('active')) db.exec('ALTER TABLE employees ADD COLUMN active INTEGER NOT NULL DEFAULT 1');
  const orderColumns=new Set(db.prepare('PRAGMA table_info(orders)').all().map(x=>x.name));
  for(const column of ['paid_at','paid_by']) if(!orderColumns.has(column)) db.exec(`ALTER TABLE orders ADD COLUMN ${column} TEXT`);
+ if(!orderColumns.has('rejection_reason'))db.exec("ALTER TABLE orders ADD COLUMN rejection_reason TEXT NOT NULL DEFAULT ''");
+ if(!orderColumns.has('version'))db.exec('ALTER TABLE orders ADD COLUMN version INTEGER NOT NULL DEFAULT 0');
+ db.exec("UPDATE orders SET status='Awaiting approval' WHERE status='Received'");
+ db.exec(`CREATE TABLE IF NOT EXISTS order_events(
+  id INTEGER PRIMARY KEY,order_id INTEGER NOT NULL REFERENCES orders(id),
+  from_status TEXT NOT NULL,to_status TEXT NOT NULL,actor_username TEXT NOT NULL,
+  actor_name TEXT NOT NULL,created_at TEXT NOT NULL,reason TEXT NOT NULL DEFAULT ''
+ ); CREATE INDEX IF NOT EXISTS order_events_order ON order_events(order_id,id);`);
  db.exec(`CREATE TABLE IF NOT EXISTS team_accounts(username TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('admin','chef')),password TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1);
  CREATE TABLE IF NOT EXISTS payment_events(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id INTEGER NOT NULL REFERENCES orders(id),employee_number TEXT NOT NULL,employee_name TEXT NOT NULL,method TEXT NOT NULL,amount INTEGER NOT NULL,action TEXT NOT NULL,actor_username TEXT NOT NULL,actor_name TEXT NOT NULL,created_at TEXT NOT NULL,reason TEXT NOT NULL DEFAULT '');
  CREATE INDEX IF NOT EXISTS payment_events_created ON payment_events(created_at);
@@ -27,6 +35,8 @@ export function createStore(filename, demo=false) {
   attempts INTEGER NOT NULL DEFAULT 0,next_attempt_at INTEGER NOT NULL,UNIQUE(order_id,event)
  );
  CREATE INDEX IF NOT EXISTS telegram_outbox_pending ON telegram_outbox(mode,state,next_attempt_at);`);
+ const outboxColumns=new Set(db.prepare('PRAGMA table_info(telegram_outbox)').all().map(x=>x.name));
+ if(!outboxColumns.has('last_error'))db.exec("ALTER TABLE telegram_outbox ADD COLUMN last_error TEXT NOT NULL DEFAULT ''");
  migrateBeverageMenu(db);
  if(demo){
   const previous=db.prepare("SELECT name,phone,pin FROM employees WHERE number='1001'").get();
@@ -47,6 +57,6 @@ export function submitOrder(db,employee,body){
  if(typeof body.note!=='string'||body.note.length>500) throw new Error('Notes must be under 500 characters.');
  let total=0; const seen=new Set();
  const items=body.items.map(x=>{if(!Number.isInteger(x.id)||!Number.isInteger(x.quantity)||x.quantity<1||x.quantity>20||seen.has(x.id)) throw new Error('Invalid item quantity.');seen.add(x.id); const item=db.prepare('SELECT * FROM menu WHERE id=? AND available=1').get(x.id); if(!item) throw new Error('An item is no longer available. Refresh your menu.');total+=item.price*x.quantity;return {id:item.id,name:item.name,price:item.price,quantity:x.quantity};});
- const result=db.prepare('INSERT INTO orders(employee_number,employee_name,items,total,note,payment_method,created_at,request_id) VALUES(?,?,?,?,?,?,?,?)').run(employee.number,employee.name,JSON.stringify(items),total,body.note.trim(),body.paymentMethod,new Date().toISOString(),body.requestId);
+ const result=db.prepare("INSERT INTO orders(employee_number,employee_name,items,total,note,payment_method,created_at,request_id,status) VALUES(?,?,?,?,?,?,?,?,'Awaiting approval')").run(employee.number,employee.name,JSON.stringify(items),total,body.note.trim(),body.paymentMethod,new Date().toISOString(),body.requestId);
  return db.prepare('SELECT * FROM orders WHERE id=?').get(result.lastInsertRowid);
 }

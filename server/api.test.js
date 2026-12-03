@@ -23,8 +23,8 @@ test('authenticated staff ordering and admin management work end to end',async()
  const gin=menu.find(x=>x.name==='Beefeater');assert.equal((await api('/menu/'+gin.id,'PUT',{...gin,price:275},a)).status,200);assert.equal((await api('/menu/'+gin.id,'PUT',{...gin,category:'Invalid category'},a)).status,400);
  assert.equal((await api('/menu','POST',{name:'Test tea',description:'',category:'Classic Tea',price:150,available:1},a)).status,201);
  const food=await api('/menu','POST',{name:'Test sandwich',description:'Kitchen test',category:'Meals',price:450,available:1},a);assert.equal(food.status,201);const savedFood=(await api('/menu')).data.find(x=>x.id===food.data.id);assert.equal(savedFood.category,'Meals');assert.equal(savedFood.price,450);
- assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Ready'},a)).status,400);
- assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Preparing',payment_status:'Paid'},a)).status,200);
+ assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Ready',expectedVersion:0},a)).status,400);
+ assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Preparing',expectedVersion:0,payment_status:'Paid'},a)).status,200);
  const mine=await api('/orders','GET',null,token);assert.equal(mine.data.length,1);assert.equal(mine.data[0].status,'Preparing');assert.equal(mine.data[0].payment_status,'Paid');
  const imported=await api('/employees/import','POST',{csv:'number,name,phone\n2001,Ahmed Ali,+9607771234'},a);
  assert.equal(imported.status,200);
@@ -64,10 +64,11 @@ test('authenticated staff ordering and admin management work end to end',async()
  assert.equal((await api('/employees','POST',{...newEmployee,phone:'+9607779999'},a)).status,409);
  assert.equal((await api('/login','POST',{role:'staff',number:'0019',phone:'+9607770042'})).status,200);
  assert.equal((await api('/orders/'+order.data.id,'PATCH',{payment_status:'Unpaid',reason:'Correction'},chef)).status,403);
- assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Ready'},chef)).status,200);
+ assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Ready',expectedVersion:1},chef)).status,200);
  assert.equal((await api('/orders/'+order.data.id,'PATCH',{payment_status:'Unpaid'},a)).status,400);
  assert.equal((await api('/orders/'+order.data.id,'PATCH',{payment_status:'Unpaid',reason:'Payroll not yet posted'},a)).status,200);
  const cash=await api('/orders','POST',{...body,requestId:crypto.randomUUID(),items:[{id:1,quantity:1}],paymentMethod:'Cash at collection'},token);assert.equal(cash.status,201);
+ assert.equal((await api('/orders/'+cash.data.id,'PATCH',{status:'Preparing',expectedVersion:0},chef)).status,200);
  for(let i=0;i<2;i++)assert.equal((await api('/orders/'+cash.data.id,'PATCH',{payment_status:'Paid'},chef)).status,200);
  let events=await api('/orders/'+cash.data.id+'/payments','GET',null,a);assert.equal(events.data.length,1);assert.equal(events.data[0].actor_username,'counter');
  assert.equal((await api('/orders/'+cash.data.id,'PATCH',{payment_status:'Unpaid',reason:'Incorrect cash entry'},a)).status,200);
@@ -94,21 +95,44 @@ test('authenticated staff ordering and admin management work end to end',async()
  assert.equal((await api('/login/staff','POST',{number:'2001',phone:'+9607774826'})).status,200);
  const item=(await api('/menu')).data[0];assert.equal((await api('/menu/'+item.id,'PUT',{...item,available:0},a)).status,200);
  assert.equal((await api('/orders','POST',{...body,requestId:crypto.randomUUID()},token)).status,400);
- assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Ready'},chef)).status,200);
+ assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Ready',expectedVersion:2},chef)).status,200);
  const mixed=await api('/orders','POST',{...body,requestId:crypto.randomUUID(),items:[
   {id:food.data.id,quantity:1},{id:gin.id,quantity:1},
  ]},token);
  assert.equal(mixed.status,201);
- assert.equal(mixed.data.notification_status,'Not configured');
+ assert.equal(mixed.data.notification_status,'Telegram preview');
  const foodOrder=await api('/orders','POST',{...body,requestId:crypto.randomUUID(),items:[{id:food.data.id,quantity:1}]},token);
  assert.equal(foodOrder.status,201);
  assert.equal(foodOrder.data.notification_status,'Telegram preview');
- for(const actor of [token,chef])assert.equal((await api('/telegram/outbox','GET',null,actor)).status,403);
+ assert.equal((await api('/telegram/outbox','GET',null,token)).status,403);
+ assert.equal((await api('/telegram/outbox','GET',null,chef)).status,403);
  const outbox=await api('/telegram/outbox','GET',null,a);
  assert.equal(outbox.status,200);
  assert.ok(outbox.data.every(job=>job.state==='preview'&&!('chat_id' in job)));
- assert.deepEqual(outbox.data.filter(job=>job.order_id===order.data.id).map(job=>job.event).sort(),['confirmation','kitchen','pickup']);
- assert.ok(outbox.data.every(job=>job.order_id!==mixed.data.id));
+ assert.deepEqual(outbox.data.filter(job=>job.order_id===order.data.id).map(job=>job.event).sort(),['confirmation','kitchen','pickup','preparing']);
+ assert.ok(outbox.data.some(job=>job.order_id===mixed.data.id));
+ // Direct order links enforce ownership, including orders outside the dashboard window.
+ assert.equal((await api('/orders/'+foodOrder.data.id,'GET',null,token)).status,200);
+ assert.equal((await api('/orders/'+foodOrder.data.id,'GET',null,chef)).status,200);
+ const otherSession=(await api('/login/staff','POST',{number:'0019',phone:'+9607770042'})).data.token;
+ assert.equal((await api('/orders/'+foodOrder.data.id,'GET',null,otherSession)).status,404);
+ assert.equal((await api('/orders/'+foodOrder.data.id,'PATCH',{status:'Rejected',expectedVersion:0,rejectionReason:' '},chef)).status,400);
+ assert.equal((await api('/orders/'+foodOrder.data.id,'PATCH',{status:'Rejected',expectedVersion:0,rejectionReason:'Item unavailable'},chef)).status,200);
+ assert.equal((await api('/orders/'+foodOrder.data.id,'PATCH',{status:'Preparing',expectedVersion:0},a)).status,409);
+ assert.equal((await api('/orders/'+foodOrder.data.id,'PATCH',{payment_status:'Paid'},a)).status,400);
+ const rejected=(await api('/orders/'+foodOrder.data.id,'GET',null,token)).data;
+ assert.equal(rejected.status,'Rejected');assert.equal(rejected.rejection_reason,'Item unavailable');
+ assert.equal(rejected.events.length,1);assert.equal(rejected.events[0].actor_name,'Demo Counter');
+ assert.ok(rejected.notifications.some(job=>job.event==='rejected'));
+ const rejectedJob=rejected.notifications.find(job=>job.event==='rejected');
+ assert.equal((await api('/telegram/outbox/'+rejectedJob.id+'/retry','POST',{},token)).status,403);
+ assert.equal((await api('/telegram/outbox/'+rejectedJob.id+'/retry','POST',{},chef)).status,403);
+ assert.equal((await api('/telegram/outbox/'+rejectedJob.id+'/retry','POST',{},a)).status,409);
+ assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Collected',expectedVersion:2},chef)).status,200);
+ assert.equal((await api('/orders/'+order.data.id,'PATCH',{status:'Preparing',expectedVersion:3},a)).status,400);
+ assert.equal((await api('/orders/'+order.data.id,'GET',null,token)).data.events.length,3);
+ const sorted=(await api('/orders','GET',null,chef)).data.map(order=>order.id);
+ assert.deepEqual(sorted,[...sorted].sort((a,b)=>b-a));
  await api('/logout','POST',{},token);assert.equal((await api('/orders','GET',null,token)).status,401);
  }finally{child.kill();await once(child,'exit');await rm(dir,{recursive:true,force:true});}
 });

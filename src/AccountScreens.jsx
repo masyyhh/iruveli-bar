@@ -57,32 +57,30 @@ export function FinanceReports({api,money,onError,session}){
 }
 
 export function TelegramOutbox({api,mode}){
- const [jobs,setJobs]=useState(null);
- const [error,setError]=useState('');
- const [open,setOpen]=useState(false);
+ const [jobs,setJobs]=useState(null),[error,setError]=useState(''),[open,setOpen]=useState(false),[retrying,setRetrying]=useState(null);
  useEffect(()=>{
   if(!open)return;
   let active=true;
-  async function refresh(){
-   try{
-    const rows=await api('/telegram/outbox');
-    if(active){setJobs(rows);setError('');}
-   }catch(e){if(active)setError(e.message);}
-  }
-  refresh();
-  const timer=setInterval(refresh,5000);
-  return ()=>{active=false;clearInterval(timer);};
+  async function refresh(){try{const rows=await api('/telegram/outbox');if(active)setJobs(rows);}catch(e){if(active)setError(e.message);}}
+  refresh();const timer=setInterval(refresh,5000);
+  return()=>{active=false;clearInterval(timer);};
  },[api,open]);
+ async function retry(id){
+  setRetrying(id);setError('');
+  try{await api('/telegram/outbox/'+id+'/retry',{method:'POST'});setJobs(await api('/telegram/outbox'));}
+  catch(e){setError(e.message);}finally{setRetrying(null);}
+ }
  return <details className="workspace" onToggle={event=>setOpen(event.currentTarget.open)}>
   <summary>Telegram notifications · {mode==='preview'?'Preview mode':'Live mode'}</summary>
-  <p className="subtitle">Recent staff confirmations, counter alerts, and pickup messages. Preview entries stay in this app.</p>
-  {error&&<p role="alert">{error}</p>}
+  <p className="subtitle">All orders notify the counter. Connected employees receive confirmation, approval/rejection, and pickup messages. Sent means Telegram accepted the message, without a read receipt. Retrying only resends the message; a previous uncertain delivery may produce a duplicate.</p>
+  {error&&<p role="alert" className="error">{error}</p>}
   {!jobs&&!error&&open&&<p role="status">Loading notifications…</p>}
   {jobs?.length===0&&<p>No notifications yet.</p>}
   {jobs?.length>0&&<div className="table-scroll"><table>
-   <thead><tr><th>Message</th><th>Event</th><th>Status</th><th>Attempts</th></tr></thead>
-   <tbody>{jobs.map(job=><tr key={job.order_id+'-'+job.event}>
-    <td>{job.message}</td><td>{job.event}</td><td>{job.state}</td><td>{job.attempts}</td>
+   <thead><tr><th>Order / message</th><th>Event</th><th>Status</th><th>Attempts this run</th><th>Action</th></tr></thead>
+   <tbody>{jobs.map(job=><tr key={job.id}>
+    <td>#{String(job.order_id).padStart(3,'0')} · <span className="notification-message">{job.message}</span></td><td>{job.event}</td><td>{job.state}{job.last_error&&<p>{job.last_error}</p>}</td><td>{job.attempts}</td>
+    <td>{job.state==='failed'&&job.mode==='live'&&mode==='live'&&<button className="secondary" disabled={retrying!==null} onClick={()=>retry(job.id)}>{retrying===job.id?'Queuing…':'Retry message'}</button>}</td>
    </tr>)}</tbody>
   </table></div>}
  </details>;

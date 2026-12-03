@@ -15,6 +15,7 @@ export function staffActivity(db,employeeNumber,month){
  const summary={total:0,paid:0,outstanding:0};
  const methods={cash:{total:0,paid:0,outstanding:0},salary:{total:0,paid:0,outstanding:0}};
  for(const order of orders){
+  if(order.status==='Rejected')continue;
   const method=order.payment_method==='Salary deduction'?methods.salary:methods.cash;
   const status=order.payment_status==='Paid'?'paid':'outstanding';
   summary.total+=order.total;
@@ -39,7 +40,7 @@ export function staffTrends(db,employeeNumber,lastMonth){
   SUM(CASE WHEN payment_method='Cash at collection' THEN total ELSE 0 END) AS cash,
   SUM(CASE WHEN payment_method='Salary deduction' THEN total ELSE 0 END) AS salary,
   SUM(CASE WHEN payment_method='Salary deduction' AND payment_status!='Paid' THEN total ELSE 0 END) AS salaryPending
-  FROM orders WHERE employee_number=? AND created_at>=? AND created_at<? GROUP BY month`).all(employeeNumber,start,end);
+  FROM orders WHERE employee_number=? AND status!='Rejected' AND created_at>=? AND created_at<? GROUP BY month`).all(employeeNumber,start,end);
  for(const row of rows) months.set(row.month,row);
  return [...months.values()];
 }
@@ -48,7 +49,7 @@ export function report(db,date,month){
  const start=new Date(date+'T00:00:00+05:00');const end=new Date(start.getTime()+86400000);
  const cashEvents=db.prepare("SELECT * FROM payment_events WHERE method='Cash at collection' AND created_at>=? AND created_at<? ORDER BY id DESC").all(start.toISOString(),end.toISOString());
  const collected=cashEvents.filter(x=>x.action==='Paid').reduce((a,x)=>a+x.amount,0),reversed=-cashEvents.filter(x=>x.action==='Unpaid').reduce((a,x)=>a+x.amount,0);
- const salaryOrders=db.prepare("SELECT * FROM orders WHERE payment_method='Salary deduction' AND created_at>=? AND created_at<? ORDER BY id").all(...monthBounds(month));
+ const salaryOrders=db.prepare("SELECT * FROM orders WHERE payment_method='Salary deduction' AND status NOT IN ('Awaiting approval','Rejected') AND created_at>=? AND created_at<? ORDER BY id").all(...monthBounds(month));
  const employees=new Map();for(const o of salaryOrders){const row=employees.get(o.employee_number)||{number:o.employee_number,name:o.employee_name,orders:0,gross:0,settled:0,outstanding:0};row.orders++;row.gross+=o.total;row[o.payment_status==='Paid'?'settled':'outstanding']+=o.total;employees.set(row.number,row);}
  return {date,month,timezone:'Indian/Maldives',cash:{collected,reversed,net:collected-reversed,events:cashEvents},salary:{employees:[...employees.values()],gross:salaryOrders.reduce((a,x)=>a+x.total,0),settled:salaryOrders.filter(x=>x.payment_status==='Paid').reduce((a,x)=>a+x.total,0),outstanding:salaryOrders.filter(x=>x.payment_status!=='Paid').reduce((a,x)=>a+x.total,0)},legacyCashCount:db.prepare("SELECT COUNT(*) AS n FROM orders WHERE payment_method='Cash at collection' AND payment_status='Paid' AND paid_at IS NULL").get().n};
 }

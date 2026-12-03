@@ -57,3 +57,51 @@ main{padding:44px 36px 0}.beverage-menu{max-width:900px;margin:0 auto}.menu-mast
 .spending-trend .table-scroll{margin-top:10px}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:600px){.payment-groups{grid-template-columns:1fr}.portal-card,.spending-trend{padding:16px}}
+
+/* Show the supplied resort logo without its surrounding image whitespace. */
+.brand-logo{display:block;position:relative;overflow:hidden;width:174px;height:68px;flex-shrink:0}
+.brand-logo img{display:block;width:100%;height:100%;object-fit:cover;transform:scale(1.8)}
+.topbar .brand{min-width:174px;gap:0}
+.portal-card .brand-logo{width:220px;height:94px;max-width:100%}
+@media(max-width:720px){.brand-logo{width:140px;height:56px}.topbar .brand{min-width:0}}
+@media(max-width:390px){.brand-logo{width:125px;height:52px}}
+
+.order-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 20px}
+.order-tabs button{background:#fff;border:1px solid var(--border);border-radius:8px;padding:11px 14px;color:var(--dark);font-size:12px}
+.order-tabs button.selected{background:var(--green);color:#fff;border-color:var(--green)}
+.order-tabs span{margin-left:6px;font-weight:700}
+.decision-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:15px}
+.decision-actions button{flex:1;min-height:44px;font-size:12px}
+.danger-text{color:#9b3232}.status.rejected{background:#fbeaea;color:#9b3232}
+.rejection-reason{padding:14px;background:#fff3f0;border-radius:8px;margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.rejection-form{margin-top:16px;padding:16px;background:#f8faf9;border:1px solid var(--border);border-radius:8px}
+.rejection-form>p,.order-delivery>p{font-size:12px;color:#65756b;line-height:1.7;margin:10px 0}
+.order-timeline,.order-delivery{border-top:1px solid var(--border);margin-top:16px;padding-top:12px;font-size:12px}
+.order-timeline summary,.order-delivery summary{cursor:pointer;font-weight:600}
+.order-timeline p{margin-top:10px;line-height:1.8}
+.delivery-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;overflow-wrap:anywhere}
+.delivery-row .secondary{white-space:nowrap;font-size:11px}
+.linked-order{margin:24px 0;padding:18px;border:2px solid var(--green);border-radius:12px}
+.linked-order>.section-heading{margin-bottom:16px}.notification-message{white-space:pre-wrap;overflow-wrap:anywhere}
+.order-card .progress-track small{white-space:normal;font-size:9px;line-height:1.4}
+@media(max-width:600px){.order-tabs{gap:6px}.order-tabs button{font-size:11px;padding:10px}.linked-order{padding:10px}.decision-actions{flex-direction:column}}
+
+/* Focus order cards on the next decision, keeping delivery tools in admin. */
+.counter-heading{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:24px}
+.counter-heading .subtitle{margin-bottom:0;line-height:1.7}
+.sound-toggle{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#fff;border:1px solid var(--border);border-radius:24px;padding:10px 14px;font-size:12px;color:#6d7973;white-space:nowrap;min-height:42px}
+.sound-toggle.enabled{background:#e9f3ed;color:var(--green);border-color:#c8dfd1}
+.order-card{border-radius:16px;box-shadow:0 3px 15px #17352c05;padding:24px}
+.order-heading{align-items:flex-start;gap:12px}.order-heading strong{font-size:19px;letter-spacing:-.5px}.order-heading p{margin-top:6px;line-height:1.5}
+.order-heading .status{border-radius:20px;padding:7px 10px;white-space:normal;text-align:center;font-size:10px;line-height:1.4;max-width:130px}
+.order-status-note{display:flex;gap:10px;align-items:center;padding:13px 14px;margin:18px 0 20px;background:#f4f6f5;border-radius:10px;color:#60736a}
+.order-status-note svg{flex-shrink:0}.order-status-note p{font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.order-status-note.is-ready{background:#eaf5ed;color:#246844}.order-status-note.is-rejected{background:#fdf0ed;color:#983d34}
+.order-items-label{font-size:10px;letter-spacing:1px;color:#85928a;text-transform:uppercase;margin-bottom:8px}
+.order-item-name{display:flex;align-items:center;gap:10px;min-width:0}.order-quantity{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:28px;border-radius:7px;background:#f0f4f1;font-weight:650;font-size:11px;color:#47735d;flex-shrink:0}
+.order-card .order-item{padding:9px 0;gap:12px;line-height:1.5}.order-card .order-item strong{white-space:nowrap}
+.order-card .decision-actions .primary,.order-card .decision-actions .secondary,.order-next-action{display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;border-radius:10px}
+.order-card .decision-actions .primary{flex:2}.order-card .decision-actions .secondary{flex:1;background:#fff;border-color:#ead6d1}
+.order-card .payment-line{margin-bottom:8px;gap:12px;flex-wrap:wrap}.order-card .payment-line>span{font-size:11px}
+.order-next-action{margin-top:16px}.counter-footnote{color:#8a9690;font-size:11px;text-align:center;margin:25px 0}
+@media(max-width:600px){.counter-heading{align-items:flex-start;gap:10px}.counter-heading h1{font-size:25px}.sound-toggle{padding:10px;font-size:10px;gap:5px}.order-card{padding:19px}.decision-actions{flex-direction:row}.order-heading strong{font-size:18px}.order-card .decision-actions button{font-size:11px}.order-status-note{margin:15px 0 17px}.order-heading .status{max-width:105px}}

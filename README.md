@@ -50,13 +50,61 @@ Each row requires a phone number with 7–15 digits. Staff should enter the same
 
 Payments are **tracked**, not processed. Staff choose cash at collection or salary deduction; the bar team marks payment paid after collecting cash or confirming the actual deduction. Selecting salary deduction does not connect to payroll or deduct anything automatically.
 
-The Telegram pilot queues three events for new food and non-alcoholic orders. Staff get a confirmation on submission and a pickup message when the counter marks the order Ready. The designated counter chat gets a new-order alert. Mixed orders containing alcohol and items in the unclassified Drinks category are excluded. Existing orders are not backfilled.
+Orders follow **Awaiting approval → Preparing → Ready to collect → Collected**.
+Counter staff approve a pending order or reject it with a required reason. Approval
+starts preparation. Ready orders remain active until collected; rejected orders
+are terminal and are excluded from employee balances and salary reconciliation.
+Awaiting-approval salary orders are also excluded from payroll reports. Collection
+and payment settlement remain separate actions. Existing Received orders migrate
+to Awaiting approval without inventing historical approval records.
 
-- **Preview:** The local demo records messages without contacting Telegram. Place a new eligible order and move it to Preparing, then Ready. Sign in as an administrator and expand **Telegram notifications** at the bottom of **Finance reports**.
-- **Live pilot:** Create a dedicated bot with [@BotFather](https://t.me/BotFather). Have each consenting employee and counter tester open the bot and send `/start`. A private counter group can also be used. Add the bot and send a command addressed to it. Use a dedicated bot without a webhook for setup.
-- Put the token in a private local environment file, for example `.env.telegram.local`, and run `node --env-file=.env.telegram.local server/telegram-chats.js` to find chat IDs. Verify each chat ID with its owner before configuring any real staff. Starting one tester at a time helps distinguish them. Configure `TELEGRAM_STAFF_CHATS` as a JSON object such as `{"1001":"123456789"}` and `TELEGRAM_CHEF_CHAT` as the counter chat ID. Use strings for staff chat IDs and keep the counter recipient separate from employee recipients.
-- Set `TELEGRAM_MODE=live` in the private file, build with `npm run build`, then run `node --env-file=.env.telegram.local server/index.js`. Stop the other local API process first if it uses the same port. Open the server's app URL, usually `http://127.0.0.1:3001`. Use a single server process. Only orders from employees on the pilot list generate live messages. Remove an employee from the list and restart to stop their notifications. Keep the bot token and recipient file out of source control.
-- The outbox retries transient failures up to five attempts. A connection failure after Telegram accepts a message can cause a duplicate on retry. The dashboard shows the queue result. Telegram acceptance indicates a send, without a read receipt.
+The counter dashboard shows newest orders first (`#017`, `#016`, `#015`), with
+All active, Awaiting approval, Preparing, Ready to collect, and History tabs.
+An optional sound signals new arrivals while the dashboard is open. New cards
+wait while a dashboard control has focus, so incoming orders do not move the
+active control; leave the control or choose Show newest orders to reveal them.
+Order history records the actor and time of every new state change. Stale
+approval/rejection attempts are blocked and require reviewing the latest state.
+
+Telegram covers **all new orders**, including alcohol and employees without
+Telegram. The counter alert includes name, ER number, item quantities, notes,
+payment method, and a link to the exact order. Order links preserve the selected
+order through sign-in and enforce normal account permissions. Existing orders
+are not backfilled.
+
+Connected staff receive submission, approval/preparing, rejection with reason,
+and ready-to-collect messages. Employees without a Telegram mapping still order
+and track status in My orders, and their counter alert still sends.
+
+- **Preview:** Local development records messages without contacting Telegram.
+  Submit any order, approve it, and mark it Ready. Administrators can review Telegram notifications in the Counter dashboard or
+  Finance reports. Counter and staff order cards show the status and next action.
+- **Live:** Create a dedicated bot with [@BotFather](https://t.me/BotFather).
+  Have each consenting recipient open it and send `/start`. A private counter
+  group can also be used; add the bot and send a command addressed to it.
+- Put the token in a private local environment file, for example
+  `.env.telegram.local`, and run
+  `node --env-file=.env.telegram.local server/telegram-chats.js` to find chat IDs.
+  Use a dedicated bot without a webhook for this discovery step. Verify IDs with
+  their owners. Configure `TELEGRAM_STAFF_CHATS` as a JSON object such as
+  `{"1001":"123456789"}` (or `{}` for counter-only messaging), and
+  `TELEGRAM_CHEF_CHAT` as a distinct counter chat ID. Staff IDs must be strings
+  representing separate private chats.
+- Set `TELEGRAM_MODE=live`, `TELEGRAM_BOT_TOKEN`, and `APP_URL` to the app's public
+  HTTPS origin (for local testing HTTP localhost is allowed). On Render,
+  `RENDER_EXTERNAL_URL` supplies the origin automatically unless `APP_URL` is set.
+  Build, then start with `node --env-file=.env.telegram.local server/index.js`.
+  Keep tokens and recipient settings out of source control. Use a single process.
+- Only administrators see the Telegram notifications panel and can retry failed messages.
+  Order cards omit the technical delivery details and state-change timeline. Transient failures retry up to five attempts per run. A failed
+  live message can be retried without changing the order or recording a payment.
+  Retry resets its attempt count. Changed/inactive recipients block retry.
+  Telegram acceptance means Sent, without a read receipt. An uncertain network
+  failure may result in duplicate delivery on retry. Preview sends no messages.
+- Status changes and their notification jobs commit together in SQLite. The queue
+  survives a normal restart when the database is preserved; it is lost with other
+  data on a Render free-tier filesystem reset. SQLite is retained for now;
+  [Neon migration preparation](deploy/NEON.md) documents the later database move.
 
 ## QR code
 
@@ -77,7 +125,7 @@ NODE_ENV=production ADMIN_PASSWORD='replace-with-a-strong-unique-password' HOST=
 
 Express serves both the built frontend and API on port 3001 (override `PORT`). Set a unique `ADMIN_PASSWORD` of at least 12 characters, `ADMIN_USERNAME`, `ADMIN_NAME`, a valid currency, and `DB_PATH` on a persistent volume. These admin variables bootstrap the first named administrator only; once created, change its password through My account. Changing the environment password does not reset existing credentials. Use an HTTPS reverse proxy on a Node-capable host. `.env.example` documents the variables; environment files are not auto-loaded, so supply them through your hosting provider or use Node's `--env-file` option.
 
-Production never seeds the demo employee into a new database. If deploying an existing local database, deactivate demo employee 1001 and the demo counter account, and change the demo administrator password first. Existing demo accounts are retained by migrations. Import real employee details before inviting staff. This version uses named administrator and counter accounts and local SQLite: deploy as a single instance, and add persistent shared sessions and a managed database before scaling beyond that. Administrators can update registered employee phones and reset team passwords; resetting credentials ends all sessions for that account. Admin should review salary deduction rules before offering it to employees. Menu availability is informational, not inventory control. Orders are fetched every five seconds; the admin view returns the most recent 200 orders and staff history the most recent 50.
+Production never seeds the demo employee into a new database. If deploying an existing local database, deactivate demo employee 1001 and the demo counter account, and change the demo administrator password first. Existing demo accounts are retained by migrations. Import real employee details before inviting staff. This version uses named administrator and counter accounts and local SQLite: deploy as a single instance, and add persistent shared sessions and a managed database before scaling beyond that. Administrators can update registered employee phones and reset team passwords; resetting credentials ends all sessions for that account. Admin should review salary deduction rules before offering it to employees. Menu availability is informational, not inventory control. Orders are fetched every five seconds; the counter/admin dashboard returns all active orders plus the most recent 200 past orders, and the staff live list the most recent 50. Monthly staff history covers all matching orders.
 
 This Express application needs Node hosting; static Sites hosting alone cannot run its backend. No live production deployment has been made.
 
@@ -91,7 +139,7 @@ npm run build
 ## Account permissions
 
 - **Staff:** view menu, place orders, see only their own orders, and contact an administrator to change their registered phone.
-- **Counter:** view orders, move preparation status forward, record cash receipts, view payment history, and change their own password. Counter users cannot manage employees, menus or team accounts; view/export finance reports; settle salary deductions; or reverse payments.
+- **Counter:** view orders, approve/reject pending orders with a reason, move preparation status forward, record cash receipts, view payment history, and change their own password. Counter users cannot manage employees, menus or team accounts; view/export finance reports; settle salary deductions; or reverse payments.
 - **Administrator:** manage menu, import and activate/deactivate employees, update employee phone numbers, create named counter/admin accounts, reset passwords, activate/deactivate team accounts, and access finance. Administrators also have counter access. Self-deactivation and deactivating the last active administrator are blocked.
 
 Staff sign in with employee number and registered phone. Those fields do not verify possession of the phone. Team passwords require 12–128 characters and are salted and hashed with scrypt. Deactivation and credential changes immediately end existing sessions. Reactivation does not restore those sessions. No one can assign themselves an elevated role through sign-in.
@@ -103,7 +151,7 @@ Use **My account** for team password changes, **Employees** for staff access, an
 Open **Finance reports** as an administrator:
 
 - **Daily cash:** cash received, reversals, and net receipts by the actual payment/reversal timestamp, using Maldives business days (UTC+05:00), not the order date. Export CSV includes the actor, username, timestamps, order, employee and reason.
-- **Monthly salary deductions:** all salary orders placed in the selected Maldives calendar month, grouped by employee number. Shows gross amount, already settled amount and outstanding amount. CSV exports include currency and month. Reports cover all matching records, independent of the kitchen's 200-order display limit. These reports reflect current settlement status and are not immutable payroll closing snapshots.
+- **Monthly salary deductions:** approved, non-rejected salary orders placed in the selected Maldives calendar month, grouped by employee number. Shows gross amount, already settled amount and outstanding amount. CSV exports include currency and month. Reports cover all matching records, independent of the dashboard's history display limit. These reports reflect current settlement status and are not immutable payroll closing snapshots.
 - **Payment history:** every actual Paid/Unpaid transition records an append-only event with the actor's name/username, timestamp, amount, method and reversal reason. Repeated attempts to mark an already-paid order paid do not duplicate receipts. Cash reversals affect the reversal day; original receipts remain in their original day. Marking salary orders Paid means finance has confirmed settlement, not that this app has performed a payroll deduction.
 - **Corrections:** only an administrator can reverse a payment, and a reason is required. Payment changes and their audit events are saved together in a database transaction.
 

@@ -7,6 +7,7 @@ import {businessDay,report,csv,staffActivity,staffTrends} from './reports.js';
 import {parse} from 'csv-parse/sync';
 import {createStore,checkPin,hashPin,submitOrder} from './store.js';
 import {createTelegram,telegramConfig} from './telegram.js';
+import {transitionOrder} from './order-workflow.js';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const production=process.env.NODE_ENV==='production';
 const adminPassword=process.env.ADMIN_PASSWORD || (production ? '' : 'staffbar-demo');
@@ -48,7 +49,11 @@ function employeePhone(value){
  const digits=value.replace(/\D/g,'');
  return /^\d{7,15}$/.test(digits)?(value.trim().startsWith('+')?'+':'')+digits:null;
 }
-function publicOrder(x){return {...x,items:JSON.parse(x.items),request_id:undefined};}
+function publicOrder(x){
+ const notifications=db.prepare('SELECT id,event,mode,state,attempts,last_error FROM telegram_outbox WHERE order_id=? ORDER BY id').all(x.id);
+ const events=db.prepare('SELECT from_status,to_status,actor_name,created_at,reason FROM order_events WHERE order_id=? ORDER BY id').all(x.id);
+ return {...x,items:JSON.parse(x.items),request_id:undefined,notifications,events};
+}
 app.get('/api/config',(req,res)=>res.json({currency:process.env.CURRENCY||'USD',demo,telegramMode:telegramSettings.mode,businessDate:businessDay()}));
 app.get('/api/menu',(req,res)=>res.json(db.prepare('SELECT * FROM menu ORDER BY id').all()));
 app.post(['/api/login','/api/login/:portal'],(req,res)=>{
@@ -75,7 +80,7 @@ app.post(['/api/login','/api/login/:portal'],(req,res)=>{
 });
 app.get('/api/session',auth(),(req,res)=>res.json(req.user));
 app.post('/api/logout',auth(),(req,res)=>{sessions.delete(req.headers.authorization?.replace(/^Bearer /,''));res.json({ok:true});});
-app.get('/api/orders',auth(),(req,res)=>{const rows=req.user.role!=='staff'?db.prepare('SELECT * FROM orders ORDER BY id DESC LIMIT 200').all():db.prepare('SELECT * FROM orders WHERE employee_number=? ORDER BY id DESC LIMIT 50').all(req.user.number);res.json(rows.map(publicOrder));});
+app.get('/api/orders',auth(),(req,res)=>{const rows=req.user.role!=='staff'?db.prepare("SELECT * FROM orders WHERE status NOT IN ('Collected','Rejected') OR id IN (SELECT id FROM orders WHERE status IN ('Collected','Rejected') ORDER BY id DESC LIMIT 200) ORDER BY id DESC").all():db.prepare('SELECT * FROM orders WHERE employee_number=? ORDER BY id DESC LIMIT 50').all(req.user.number);res.json(rows.map(publicOrder));});
 app.get('/api/orders/activity',auth('staff'),(req,res)=>{
  const currentMonth=businessDay().slice(0,7);
  const month=req.query.month??currentMonth;
@@ -97,21 +102,40 @@ app.post('/api/orders',auth('staff'),(req,res)=>{
   res.status(400).json({error:e.message});
  }
 });
+app.get('/api/orders/:id',auth(),(req,res)=>{
+ const order=db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+ if(!order||(req.user.role==='staff'&&order.employee_number!==req.user.number))return res.status(404).json({error:'Order not found.'});
+ res.json(publicOrder(order));
+});
 app.get('/api/telegram/outbox',auth('admin'),(req,res)=>{
- res.json(db.prepare(`SELECT order_id,event,mode,message,state,attempts FROM telegram_outbox
+ res.json(db.prepare(`SELECT id,order_id,event,mode,message,state,attempts,last_error FROM telegram_outbox
   ORDER BY id DESC LIMIT 100`).all());
 });
+app.post('/api/telegram/outbox/:id/retry',auth('admin'),(req,res)=>{
+ try{telegram.retry(req.params.id);res.json({ok:true});}
+ catch(error){res.status(error.status||400).json({error:error.message});}
+});
 app.patch('/api/orders/:id',auth(['admin','chef']),(req,res)=>{
- const order=db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);if(!order)return res.status(404).json({error:'Order not found.'});
- const states=['Received','Preparing','Ready','Collected'];const {status=order.status,payment_status=order.payment_status,reason=''}=req.body;
- if(!states.includes(status)||!['Paid','Unpaid'].includes(payment_status)||typeof reason!=='string'||reason.length>300)return res.status(400).json({error:'Invalid order update.'});
- if(states.indexOf(status)<states.indexOf(order.status)||states.indexOf(status)>states.indexOf(order.status)+1)return res.status(400).json({error:'Move orders forward one step at a time.'});
- const paymentChanged=payment_status!==order.payment_status;
- if(paymentChanged&&req.user.role==='chef'&&(order.payment_method!=='Cash at collection'||payment_status==='Unpaid'))return res.status(403).json({error:'Only administrators can settle salary deductions or reverse payments.'});
- if(paymentChanged&&payment_status==='Unpaid'&&!reason.trim())return res.status(400).json({error:'Enter a reason for reversing the payment.'});
- db.exec('BEGIN');try{
- if(paymentChanged){const now=new Date().toISOString();db.prepare('INSERT INTO payment_events(order_id,employee_number,employee_name,method,amount,action,actor_username,actor_name,created_at,reason) VALUES(?,?,?,?,?,?,?,?,?,?)').run(order.id,order.employee_number,order.employee_name,order.payment_method,payment_status==='Paid'?order.total:-order.total,payment_status,req.user.username,req.user.name,now,reason.trim());db.prepare('UPDATE orders SET paid_at=?,paid_by=? WHERE id=?').run(payment_status==='Paid'?now:null,payment_status==='Paid'?`${req.user.name} (${req.user.username})`:null,order.id);}
- db.prepare('UPDATE orders SET status=?,payment_status=? WHERE id=?').run(status,payment_status,order.id);if(status==='Ready'&&order.status!=='Ready')telegram.ready(order);db.exec('COMMIT');res.json({ok:true});}catch(e){db.exec('ROLLBACK');throw e;}
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const order=db.prepare('SELECT * FROM orders WHERE id=?').get(req.params.id);
+  if(!order)throw Object.assign(new Error('Order not found.'),{status:404});
+  const body=req.body??{};
+  const {payment_status=order.payment_status,reason=''}=body;
+  if(!['Paid','Unpaid'].includes(payment_status)||typeof reason!=='string'||reason.length>300)throw Object.assign(new Error('Invalid order update.'),{status:400});
+  const paymentChanged=payment_status!==order.payment_status;
+  if(paymentChanged&&req.user.role==='chef'&&(order.payment_method!=='Cash at collection'||payment_status==='Unpaid'))throw Object.assign(new Error('Only administrators can settle salary deductions or reverse payments.'),{status:403});
+  if(paymentChanged&&payment_status==='Unpaid'&&!reason.trim())throw Object.assign(new Error('Enter a reason for reversing the payment.'),{status:400});
+  const changed=transitionOrder(db,order,body,req.user);
+  if(paymentChanged&&payment_status==='Paid'&&['Awaiting approval','Rejected'].includes(changed.status))throw Object.assign(new Error('Only approved orders can be marked paid.'),{status:400});
+  if(paymentChanged){
+   const now=new Date().toISOString();
+   db.prepare('INSERT INTO payment_events(order_id,employee_number,employee_name,method,amount,action,actor_username,actor_name,created_at,reason) VALUES(?,?,?,?,?,?,?,?,?,?)').run(order.id,order.employee_number,order.employee_name,order.payment_method,payment_status==='Paid'?order.total:-order.total,payment_status,req.user.username,req.user.name,now,reason.trim());
+   db.prepare('UPDATE orders SET payment_status=?,paid_at=?,paid_by=? WHERE id=?').run(payment_status,payment_status==='Paid'?now:null,payment_status==='Paid'?`${req.user.name} (${req.user.username})`:null,order.id);
+  }
+  if(changed.status!==order.status)telegram.changed(changed);
+  db.exec('COMMIT');res.json({ok:true});
+ }catch(error){db.exec('ROLLBACK');res.status(error.status||400).json({error:error.message});}
 });
 app.get('/api/orders/:id/payments',auth(['admin','chef']),(req,res)=>res.json(db.prepare('SELECT * FROM payment_events WHERE order_id=? ORDER BY id DESC').all(req.params.id)));
 function menuInput(body){const {name,description,category,price,available,image='',tag=''}=body;if(typeof name!=='string'||!name.trim()||name.length>100||typeof description!=='string'||description.length>300||!menuCategories.includes(category)||!Number.isInteger(price)||price<0||price>10000000||![0,1].includes(available)||typeof image!=='string'||(image&&!/^photo-[\w-]+$/.test(image))||typeof tag!=='string'||tag.length>30)throw new Error('Check item details, category and price.');return[name.trim(),description.trim(),category,price,available,image,tag];}
